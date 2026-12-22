@@ -11,7 +11,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --no-compile --prefix=/install -r requirements.txt \
     && find /install -type d -name "__pycache__" -prune -exec rm -rf {} + \
     && find /install -type d -name "tests" -prune -exec rm -rf {} + \
-    && find /install -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
+    && find /install -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.pyi" -o -name "*.c" -o -name "*.h" \) -delete
 
 COPY app/ /build/app/
 RUN if [ "${ENABLE_CANARY_FAULT_INJECTION}" = "true" ]; then \

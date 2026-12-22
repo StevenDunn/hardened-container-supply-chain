@@ -1,7 +1,7 @@
 # Capability Baseline: FastAPI + PostgreSQL Application
 
 ## Summary
-Minimal, security-hardened Python 3.12 FastAPI service backed by PostgreSQL (`psycopg` v3), designed for `<30MB` compressed distroless packaging, Aurora Serverless v2 auto-pause readiness, and build-flag-gated canary fault injection.
+Minimal, security-hardened Python 3.12/3.11 FastAPI service backed by PostgreSQL (`pg8000` pure-Python DB-API 2.0), designed for `<30MB` compressed distroless packaging, Aurora Serverless v2 auto-pause readiness, and build-flag-gated canary fault injection.
 
 ## Active Guarantees
 - **Endpoints:**

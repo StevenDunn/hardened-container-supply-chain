@@ -97,7 +97,7 @@ class InMemoryArtifactRepository:
 
 
 class PostgresArtifactRepository:
-    """PostgreSQL repository backed by psycopg v3 with parameterized queries."""
+    """PostgreSQL repository backed by pure-Python pg8000 DB-API 2.0 with parameterized queries."""
 
     def __init__(self, database_url: str, *, connect_timeout: int = 5) -> None:
         if not database_url:
@@ -106,9 +106,27 @@ class PostgresArtifactRepository:
         self._connect_timeout = connect_timeout
 
     def _connect(self):
-        import psycopg  # noqa: PLC0415
+        from contextlib import closing  # noqa: PLC0415
+        import ssl  # noqa: PLC0415
+        from urllib.parse import parse_qs, unquote, urlparse  # noqa: PLC0415
 
-        return psycopg.connect(self._database_url, connect_timeout=self._connect_timeout)
+        import pg8000.dbapi  # noqa: PLC0415
+
+        parsed = urlparse(self._database_url)
+        query = parse_qs(parsed.query)
+        sslmode = (query.get("sslmode", ["prefer"])[0] or "prefer").lower()
+        ssl_context = None if sslmode == "disable" else ssl.create_default_context()
+
+        conn = pg8000.dbapi.connect(
+            user=unquote(parsed.username or ""),
+            password=unquote(parsed.password or ""),
+            host=parsed.hostname or "localhost",
+            port=parsed.port or 5432,
+            database=(parsed.path or "/postgres").lstrip("/"),
+            timeout=self._connect_timeout,
+            ssl_context=ssl_context,
+        )
+        return closing(conn)
 
     @staticmethod
     def _row_to_record(row: tuple) -> ArtifactRecord:

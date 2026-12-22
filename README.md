@@ -31,11 +31,11 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 ├── app/                             # FastAPI + PostgreSQL API & build-gated canary fault switch
 │   ├── _build_flags.py              # Build-time CANARY_FAULT_INJECTION_ENABLED flag (default False)
 │   ├── config.py                    # Immutable env/flag configuration with strict bounds
-│   ├── db.py                        # Parameterized psycopg v3 PostgreSQL & in-memory repositories
+│   ├── db.py                        # Parameterized pg8000 PostgreSQL & in-memory repositories
 │   ├── main.py                      # /healthz, /readyz, /api/v1/artifacts, security headers
 │   └── models.py                    # Strict Pydantic v2 models (immutable sha256 digests)
 ├── docs/adr/                        # Append-only Architecture Decision Records (ADR-0001..0003)
-├── requirements.txt                 # Minimal pinned runtime deps (FastAPI, Uvicorn, psycopg)
+├── requirements.txt                 # Minimal pinned runtime deps (FastAPI, Uvicorn, pg8000)
 ├── requirements-dev.txt             # Pinned dev/test dependencies
 ├── scripts/
 │   ├── verify.py                    # Single-command local & CI verification gate
