@@ -73,7 +73,7 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 
 When ready to run a live end-to-end canary demo in `dev`, `staging`, or `prod` (and tear down afterward to return to `$1.00/mo`):
 
-1. **Enable the App-Scoped OIDC Role in `platform-guardrails-aws`:** In `StevenDunn/platform-guardrails-aws`, apply `infra/envs/<env>` with `-var="enable_app_deploy_role=true"` (already pre-pinned to `StevenDunn/hardened-container-supply-chain`, `org_id=959959`, `repo_id=1507538151`) and copy the `app_deploy_oidc_role_arn` output.
+1. **Enable the App-Scoped OIDC Role in `platform-guardrails-aws`:** In `platform-guardrails-aws`, set `enable_app_deploy_role = true` along with your own `app_github_org`, `app_github_org_id`, `app_github_repo`, and `app_github_repo_id` in gitignored `infra/envs/<env>/terraform.tfvars`, apply `infra/envs/<env>`, and copy the `app_deploy_oidc_role_arn` output.
 2. **Configure GitHub Environment (`dev` / `staging` / `prod`) Variables:** Set `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `TFSTATE_BUCKET_NAME`, `ECR_REPOSITORY_URL`, `ECR_REPOSITORY_ARN`, `PLATFORM_VPC_ID`, `PLATFORM_VPC_CIDR_BLOCK`, `PLATFORM_PUBLIC_SUBNET_IDS`, `PLATFORM_PRIVATE_APP_SUBNET_IDS`, and `PLATFORM_DB_SUBNET_GROUP_NAME` from `platform-guardrails-aws` `infra/envs/<env>/outputs.tf`.
 3. **Build, Sign & Attest Image:** Run **Supply Chain Security Pipeline** (`main`) to push an immutable digest to ECR, sign keyless via Cosign, and attach SLSA provenance.
 4. **Spin Up Ephemeral Stack:** Run **Ephemeral Demo Infrastructure Lifecycle** (`environment=dev`, `action=spin-up`, `desired_count=1`) and save outputs (`APP_ALB_URL`, `ECS_TASK_FAMILY`, `CODEDEPLOY_APP_NAME`, `CODEDEPLOY_DEPLOYMENT_GROUP`) into the target GitHub Environment.

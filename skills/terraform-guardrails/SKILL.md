@@ -11,6 +11,7 @@ description: Author, review, or modify Terraform infrastructure modules, IAM pol
 - **No public ingress or storage:** S3 buckets must enforce `aws_s3_bucket_public_access_block` (all four flags `true`), SSE-KMS or AES256 default encryption, and TLS-only bucket policies. Security groups must not expose `0.0.0.0/0` or `::/0` on management/data ports (`22`, `3389`, `5432`, `6379`, `3306`, `27017`).
 - **No unapproved applies:** Never run `terraform apply -auto-approve` or `terraform destroy -auto-approve`. Produce a saved plan (`terraform plan -out=tfplan`) and pause for explicit human review.
 - **Pinned versions & tagging:** Pin required Terraform and provider versions in `versions.tf` using pessimistic constraints (`~>`). Apply standard `default_tags` (`Project`, `Environment`, `ManagedBy = "terraform"`, `Owner`) at the provider level.
+- **Portable, generic defaults:** Never hardcode personal usernames, GitHub org/repo IDs, or personal `owner` names as Terraform variable defaults; default identity inputs to `""` (or generic `"platform-engineering"`) and supply account/repo-specific values via gitignored `terraform.tfvars` or CI variables.
 
 ## Execution Workflow
 1. **Plan First:** Confirm an active delta spec exists in `specs/changes/<slug>.md` listing target AWS resources, IAM boundaries, and teardown steps before creating or editing `.tf` files.

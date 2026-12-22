@@ -20,7 +20,7 @@ variable "environment" {
 variable "owner" {
   description = "Owner tag applied to all app-layer resources."
   type        = string
-  default     = "StevenDunn"
+  default     = "platform-engineering"
   nullable    = false
 }
 
