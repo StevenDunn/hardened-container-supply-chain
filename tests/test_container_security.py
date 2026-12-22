@@ -29,13 +29,13 @@ LIVE_IMAGE = os.getenv("HARDENED_TEST_IMAGE")
 
 def test_dockerfile_enforces_distroless_nonroot_and_readonly_defaults() -> None:
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM python:3.11-slim-bookworm AS builder" in dockerfile
-    assert "FROM gcr.io/distroless/python3-debian12:nonroot AS runtime" in dockerfile
+    assert "FROM cgr.dev/chainguard/python:latest-dev AS builder" in dockerfile
+    assert "FROM cgr.dev/chainguard/python:latest AS runtime" in dockerfile
     assert "ARG ENABLE_CANARY_FAULT_INJECTION=false" in dockerfile
     assert "USER 65532:65532" in dockerfile
     assert "PYTHONDONTWRITEBYTECODE=1" in dockerfile
     assert "--no-server-header" in dockerfile
-    assert "chmod -R a-w /build/app" in dockerfile
+    assert "chmod -R a-w /app/app" in dockerfile
 
     # Ensure runtime stage never switches to root
     runtime_stage = dockerfile.split("AS runtime", maxsplit=1)[1]
@@ -126,7 +126,7 @@ def test_live_negative_readonly_rootfs_blocks_writes() -> None:
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
             "--entrypoint",
-            "/usr/bin/python3",
+            "/app/venv/bin/python",
             LIVE_IMAGE,
             "-c",
             "open('/app/tamper.txt', 'w').write('blocked')",
@@ -149,7 +149,7 @@ def test_live_negative_readonly_rootfs_blocks_writes() -> None:
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
             "--entrypoint",
-            "/usr/bin/python3",
+            "/app/venv/bin/python",
             LIVE_IMAGE,
             "-c",
             "open('/tmp/scratch.txt', 'w').write('ok'); print('TMP_OK')",
@@ -172,7 +172,7 @@ def test_live_negative_nonroot_uid_and_no_shell() -> None:
             "--read-only",
             "--cap-drop=ALL",
             "--entrypoint",
-            "/usr/bin/python3",
+            "/app/venv/bin/python",
             LIVE_IMAGE,
             "-c",
             "import os, pathlib; print(os.getuid(), os.getgid(), pathlib.Path('/bin/sh').exists())",
