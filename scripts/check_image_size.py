@@ -2,17 +2,17 @@
 """Fail-closed compressed OCI image size gate (<30 MiB default)."""
 
 import argparse
-import gzip
 import os
 import subprocess
 import sys
+import zlib
 
 DEFAULT_MAX_MB = 30.0
 
 
-def measure_compressed_image_bytes(image_ref: str) -> int:
-    """Export image via `docker save` and stream through gzip to measure compressed size."""
-    proc = subprocess.Popen(
+def measure_compressed_image_bytes(image_ref: str, *, popen=subprocess.Popen) -> int:
+    """Export image via `docker save` and stream through gzip (zlib) to measure compressed size."""
+    proc = popen(
         ["docker", "save", image_ref],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -21,7 +21,7 @@ def measure_compressed_image_bytes(image_ref: str) -> int:
     assert proc.stderr is not None
 
     compressed_total = 0
-    compressor = gzip.compressobj(compresslevel=6)
+    compressor = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=16 + zlib.MAX_WBITS)
     while True:
         chunk = proc.stdout.read(65536)
         if not chunk:

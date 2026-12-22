@@ -63,6 +63,23 @@ def test_image_size_budget_evaluation() -> None:
     assert ok_over is False
 
 
+def test_measure_compressed_image_bytes_streams_gzip() -> None:
+    import io
+
+    raw_payload = b"A" * 200_000
+
+    class FakeProc:
+        def __init__(self, *_args, **_kwargs):
+            self.stdout = io.BytesIO(raw_payload)
+            self.stderr = io.BytesIO(b"")
+
+        def wait(self) -> int:
+            return 0
+
+    compressed_size = check_image_size.measure_compressed_image_bytes("demo:ci", popen=FakeProc)
+    assert 0 < compressed_size < len(raw_payload)
+
+
 def test_negative_unsigned_or_mutable_tag_rejected() -> None:
     # Mutable tags must be rejected before invoking cosign
     for mutable_ref in (
