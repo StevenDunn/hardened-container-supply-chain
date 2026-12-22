@@ -3,6 +3,14 @@ name: Ephemeral Demo Infrastructure Lifecycle
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: "Target workload environment (dev, staging, or prod)"
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+        default: dev
       action:
         description: "Lifecycle action (plan, spin-up, or teardown to return idle bill to $1.00/mo)"
         type: choice
@@ -26,9 +34,9 @@ permissions:
 
 jobs:
   lifecycle:
-    name: Terraform ${{ inputs.action }} (dev)
+    name: Terraform ${{ inputs.action }} (${{ inputs.environment }})
     runs-on: ubuntu-latest
-    environment: dev
+    environment: ${{ inputs.environment }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -58,18 +66,20 @@ jobs:
 
       - name: Terraform Init (S3 native locking backend)
         env:
+          TARGET_ENV: ${{ inputs.environment }}
           TFSTATE_BUCKET: ${{ vars.TFSTATE_BUCKET_NAME }}
           AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
         run: |
-          terraform -chdir=infra/envs/dev init -input=false \
+          terraform -chdir="infra/envs/${TARGET_ENV}" init -input=false \
             -backend-config="bucket=${TFSTATE_BUCKET}" \
-            -backend-config="key=apps/hardened-container-supply-chain/dev/terraform.tfstate" \
+            -backend-config="key=apps/hardened-container-supply-chain/${TARGET_ENV}/terraform.tfstate" \
             -backend-config="region=${AWS_REGION}" \
             -backend-config="encrypt=true" \
             -backend-config="use_lockfile=true"
 
       - name: Terraform Plan (saved plan file)
         env:
+          TARGET_ENV: ${{ inputs.environment }}
           TF_VAR_vpc_id: ${{ vars.PLATFORM_VPC_ID }}
           TF_VAR_vpc_cidr_block: ${{ vars.PLATFORM_VPC_CIDR_BLOCK }}
           TF_VAR_public_subnet_ids: ${{ vars.PLATFORM_PUBLIC_SUBNET_IDS }}
@@ -80,11 +90,13 @@ jobs:
           TF_VAR_desired_count: ${{ inputs.action == 'teardown' && '0' || inputs.desired_count }}
         run: |
           if [ "${{ inputs.action }}" = "teardown" ]; then
-            terraform -chdir=infra/envs/dev plan -destroy -input=false -out=tfplan
+            terraform -chdir="infra/envs/${TARGET_ENV}" plan -destroy -input=false -out=tfplan
           else
-            terraform -chdir=infra/envs/dev plan -input=false -out=tfplan
+            terraform -chdir="infra/envs/${TARGET_ENV}" plan -input=false -out=tfplan
           fi
 
       - name: Apply saved Terraform plan
         if: inputs.action == 'spin-up' || inputs.action == 'teardown'
-        run: terraform -chdir=infra/envs/dev apply -input=false tfplan
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+        run: terraform -chdir="infra/envs/${TARGET_ENV}" apply -input=false tfplan

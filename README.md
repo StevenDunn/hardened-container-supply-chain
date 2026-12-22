@@ -39,7 +39,9 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 │   ├── main.py                      # /healthz, /readyz, /api/v1/artifacts, security headers
 │   └── models.py                    # Strict Pydantic v2 models (immutable sha256 digests)
 ├── docs/adr/                        # Append-only Architecture Decision Records (ADR-0001..0003)
-├── infra/envs/dev/                  # Ephemeral app-layer Terraform consuming platform-guardrails-aws@v1.1.0
+├── infra/
+│   ├── envs/{dev,staging,prod}/     # Multi-environment app-layer stacks matching platform-guardrails-aws
+│   └── modules/canary-app-stack/    # Reusable 5-module composition pinned to platform-guardrails-aws@v1.1.0
 ├── requirements.txt                 # Minimal pinned runtime deps (FastAPI, Uvicorn, pg8000)
 ├── requirements-dev.txt             # Pinned dev/test dependencies
 ├── scripts/
@@ -64,19 +66,19 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 | **Slice 3** | `<30 MiB` compressed `FROM scratch` distroless Dockerfile (`17.51 MiB`), size gate, Cosign verifier & live negative security integration tests | Complete |
 | **Sub-slice 3b** | Extended upstream `agent-harness` (`v0.2.0`) with Python/FastAPI, Docker, Trivy & Semgrep skills/gates and synced into repo | Complete |
 | **Slice 4** | Shift-left CI pipeline (Gitleaks, Semgrep SARIF, Syft CycloneDX SBOM, Trivy `CRITICAL`/`HIGH`, keyless Cosign, SLSA) & verified Gemini SARIF remediation workflow | Complete |
-| **Slice 5** | Extended `platform-guardrails-aws` (`v1.1.0`) with guarded Aurora Serverless v2, ALB & CodeDeploy (**5a**) & built ephemeral app-layer Terraform stack (**5b**) | Complete |
+| **Slice 5** | Extended `platform-guardrails-aws` (`v1.1.0` + `ADR-0015` app OIDC role) (**5a**) & built multi-env (`dev`/`staging`/`prod`) app-layer Terraform stacks (**5b**) | Complete |
 | **Slice 6** | Progressive canary release workflow (`canary-release.yml`), Secrets Manager DB config, Aurora warm-up & 5-minute synthetic probe (`canary_probe.py`) | Complete |
 
 ## Live AWS Demo Wiring Checklist
 
-When ready to run a live end-to-end canary demo in your `dev` AWS account (and tear down afterward to return to `$1.00/mo`):
+When ready to run a live end-to-end canary demo in `dev`, `staging`, or `prod` (and tear down afterward to return to `$1.00/mo`):
 
-1. **Provision App-Scoped OIDC Role in `platform-guardrails-aws`:** Add a `github-oidc-role` instance pinned to this repository's immutable `github_repo_id` granting ECR push/pull, ECS task registration, CodeDeploy deployment control, and Terraform state access for `apps/hardened-container-supply-chain/*`.
-2. **Configure GitHub Environment (`dev`) Variables:** Set `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `TFSTATE_BUCKET_NAME`, `ECR_REPOSITORY_URL`, `ECR_REPOSITORY_ARN`, `PLATFORM_VPC_ID`, `PLATFORM_VPC_CIDR_BLOCK`, `PLATFORM_PUBLIC_SUBNET_IDS`, `PLATFORM_PRIVATE_APP_SUBNET_IDS`, and `PLATFORM_DB_SUBNET_GROUP_NAME` from `platform-guardrails-aws` `infra/envs/dev/outputs.tf`.
+1. **Enable the App-Scoped OIDC Role in `platform-guardrails-aws`:** In `platform-guardrails-aws`, set `enable_app_deploy_role = true` along with your own `app_github_org`, `app_github_org_id`, `app_github_repo`, and `app_github_repo_id` in gitignored `infra/envs/<env>/terraform.tfvars`, apply `infra/envs/<env>`, and copy the `app_deploy_oidc_role_arn` output.
+2. **Configure GitHub Environment (`dev` / `staging` / `prod`) Variables:** Set `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `TFSTATE_BUCKET_NAME`, `ECR_REPOSITORY_URL`, `ECR_REPOSITORY_ARN`, `PLATFORM_VPC_ID`, `PLATFORM_VPC_CIDR_BLOCK`, `PLATFORM_PUBLIC_SUBNET_IDS`, `PLATFORM_PRIVATE_APP_SUBNET_IDS`, and `PLATFORM_DB_SUBNET_GROUP_NAME` from `platform-guardrails-aws` `infra/envs/<env>/outputs.tf`.
 3. **Build, Sign & Attest Image:** Run **Supply Chain Security Pipeline** (`main`) to push an immutable digest to ECR, sign keyless via Cosign, and attach SLSA provenance.
-4. **Spin Up Ephemeral Stack:** Run **Ephemeral Demo Infrastructure Lifecycle** (`action=spin-up`, `desired_count=1`) and save outputs (`APP_ALB_URL`, `ECS_TASK_FAMILY`, `CODEDEPLOY_APP_NAME`, `CODEDEPLOY_DEPLOYMENT_GROUP`) into the `dev` GitHub Environment.
+4. **Spin Up Ephemeral Stack:** Run **Ephemeral Demo Infrastructure Lifecycle** (`environment=dev`, `action=spin-up`, `desired_count=1`) and save outputs (`APP_ALB_URL`, `ECS_TASK_FAMILY`, `CODEDEPLOY_APP_NAME`, `CODEDEPLOY_DEPLOYMENT_GROUP`) into the target GitHub Environment.
 5. **Run Canary Release (Healthy & Fault-Rollback Demos):** Trigger **Canary Release & Automated Rollback Engine** with a signed healthy digest (promotes 10% -> 5m probe -> 100%) or a signed fault-demo build (`enable_canary_fault_injection=true`, `fault_error_rate=0.5`) to observe automated rollback.
-6. **Teardown:** Run **Ephemeral Demo Infrastructure Lifecycle** (`action=teardown`) to destroy the ALB, Fargate tasks, and Aurora cluster and return resting spend to `$1.00/mo`.
+6. **Teardown:** Run **Ephemeral Demo Infrastructure Lifecycle** (`environment=dev`, `action=teardown`) to destroy the ALB, Fargate tasks, and Aurora cluster and return resting spend to `$1.00/mo`.
 
 ## Local Verification
 

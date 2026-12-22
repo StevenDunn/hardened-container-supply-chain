@@ -1,0 +1,7 @@
+# Copy to backend.tfbackend (gitignored) and pass via:
+#   terraform -chdir=infra/envs/dev init -backend-config=backend.tfbackend
+bucket       = "<platform-tfstate-bucket-name>"
+key          = "apps/hardened-container-supply-chain/prod/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

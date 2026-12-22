@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (gitignored) and populate with outputs from
+# StevenDunn/platform-guardrails-aws infra/envs/staging/outputs.tf.
+
+aws_region             = "us-east-1"
+environment            = "staging"
+owner                  = "platform-engineering"
+name_prefix            = "hcsc-staging"
+vpc_id                 = "vpc-00000000000000000"
+vpc_cidr_block         = "10.20.0.0/16"
+public_subnet_ids      = ["subnet-00000000000000001", "subnet-00000000000000002"]
+private_app_subnet_ids = ["subnet-00000000000000003", "subnet-00000000000000004"]
+db_subnet_group_name   = "platform-staging-db-subnets"
+ecr_repository_arn     = "arn:aws:ecr:us-east-1:111122223333:repository/platform-staging-app"
+container_image        = "111122223333.dkr.ecr.us-east-1.amazonaws.com/platform-staging-app@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+desired_count          = 0
