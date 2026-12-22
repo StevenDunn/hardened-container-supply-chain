@@ -16,7 +16,7 @@ import sys
 from typing import Callable
 import urllib.request
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 PROTECTED_PREFIXES = (
     ".git/",
     ".github/workflows/",
@@ -181,7 +181,6 @@ def call_gemini_api(
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.1,
             "responseMimeType": "application/json",
         },
     }
@@ -224,7 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--model",
-        default=DEFAULT_GEMINI_MODEL,
+        default=os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
         help=f"Gemini model ID (default: {DEFAULT_GEMINI_MODEL}).",
     )
     parser.add_argument(
@@ -260,7 +259,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         proposal = call_gemini_api(prompt, api_key=api_key, model=args.model)
     except Exception as exc:  # noqa: BLE001
-        err_msg = f"Gemini API call failed ({type(exc).__name__}): {exc}".replace(api_key, "[REDACTED]")
+        detail = ""
+        if hasattr(exc, "read"):
+            try:
+                detail = " | " + exc.read().decode("utf-8", errors="replace")[:200]
+            except Exception:  # noqa: BLE001
+                detail = ""
+        err_msg = f"Gemini API call failed ({type(exc).__name__}): {exc}{detail}".replace(
+            api_key, "[REDACTED]"
+        )
         print(f"[FAIL] {err_msg}", file=sys.stderr)
         _emit_ci_annotation("error", "AI Remediation API Error", err_msg)
         return 1
