@@ -18,12 +18,13 @@ def test_app_infra_files_exist_and_pin_platform_modules_v1_1_0() -> None:
         assert (INFRA_DEV / filename).is_file(), f"missing infra/envs/dev/{filename}"
 
     main_tf = (INFRA_DEV / "main.tf").read_text(encoding="utf-8")
+    v1_1_0_sha = "cbe52e398362b97154943f724921c379aac4ba33"
     expected_modules = [
-        "guarded-security-group?ref=v1.1.0",
-        "guarded-aurora-postgres?ref=v1.1.0",
-        "guarded-alb?ref=v1.1.0",
-        "guarded-ecs-fargate?ref=v1.1.0",
-        "guarded-codedeploy-ecs?ref=v1.1.0",
+        f"guarded-security-group?ref={v1_1_0_sha}",
+        f"guarded-aurora-postgres?ref={v1_1_0_sha}",
+        f"guarded-alb?ref={v1_1_0_sha}",
+        f"guarded-ecs-fargate?ref={v1_1_0_sha}",
+        f"guarded-codedeploy-ecs?ref={v1_1_0_sha}",
     ]
     for mod in expected_modules:
         assert mod in main_tf, f"Expected pinned platform module {mod!r} in infra/envs/dev/main.tf"

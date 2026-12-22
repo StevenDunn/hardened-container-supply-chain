@@ -1,5 +1,5 @@
 module "alb_sg" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-security-group?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-security-group?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   name                     = "${var.name_prefix}-alb-sg"
   description              = "Public HTTP/HTTPS ingress for the canary ALB and egress to app port 8000."
@@ -35,7 +35,7 @@ module "alb_sg" {
 }
 
 module "app_sg" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-security-group?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-security-group?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   name        = "${var.name_prefix}-app-sg"
   description = "Least-privilege SG for FastAPI Fargate tasks accepting port 8000 only from ALB SG."
@@ -70,7 +70,7 @@ module "app_sg" {
 }
 
 module "db_sg" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-security-group?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-security-group?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   name        = "${var.name_prefix}-db-sg"
   description = "Least-privilege SG for Aurora Serverless v2 accepting PostgreSQL 5432 only from App SG."
@@ -88,7 +88,7 @@ module "db_sg" {
 }
 
 module "aurora" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-aurora-postgres?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-aurora-postgres?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   cluster_identifier       = "${var.name_prefix}-aurora"
   database_name            = "supplychain"
@@ -103,7 +103,7 @@ module "aurora" {
 }
 
 module "alb" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-alb?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-alb?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   name                       = "${var.name_prefix}-alb"
   vpc_id                     = var.vpc_id
@@ -118,7 +118,7 @@ module "alb" {
 }
 
 module "ecs" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-ecs-fargate?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-ecs-fargate?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   name_prefix                = var.name_prefix
   private_subnet_ids         = var.private_app_subnet_ids
@@ -153,7 +153,7 @@ module "ecs" {
 }
 
 module "codedeploy" {
-  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-codedeploy-ecs?ref=v1.1.0"
+  source = "git::https://github.com/StevenDunn/platform-guardrails-aws.git//infra/modules/guarded-codedeploy-ecs?ref=cbe52e398362b97154943f724921c379aac4ba33" # v1.1.0
 
   app_name                = "${var.name_prefix}-codedeploy"
   deployment_group_name   = "${var.name_prefix}-canary"
