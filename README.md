@@ -29,11 +29,12 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 │   ├── container-security.yml       # Distroless build, <30 MiB size gate & live negative security tests
 │   ├── supply-chain.yml             # Gitleaks, Semgrep SARIF, Syft CycloneDX SBOM, Trivy CVE, Cosign & SLSA
 │   ├── ai-sarif-remediation.yml     # Read-only Gemini SARIF analyzer proposing minimal draft PRs
-│   └── infra-demo-lifecycle.yml     # OIDC-authenticated ephemeral demo plan / spin-up / teardown workflow
+│   ├── infra-demo-lifecycle.yml     # OIDC-authenticated ephemeral demo plan / spin-up / teardown workflow
+│   └── canary-release.yml           # Cosign gate -> 10% CodeDeploy canary -> 5m probe -> rollback/100%
 ├── .tflint.hcl                      # TFLint config aligned with platform-guardrails-aws
 ├── app/                             # FastAPI + PostgreSQL API & build-gated canary fault switch
 │   ├── _build_flags.py              # Build-time CANARY_FAULT_INJECTION_ENABLED flag (default False)
-│   ├── config.py                    # Immutable env/flag configuration with strict bounds
+│   ├── config.py                    # Immutable env/flag + Secrets Manager DB_CREDENTIALS_JSON loader
 │   ├── db.py                        # Parameterized pg8000 PostgreSQL & in-memory repositories
 │   ├── main.py                      # /healthz, /readyz, /api/v1/artifacts, security headers
 │   └── models.py                    # Strict Pydantic v2 models (immutable sha256 digests)
@@ -45,7 +46,8 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 │   ├── verify.py                    # Single-command local & CI verification gate (agent-harness v0.2.0)
 │   ├── check_image_size.py          # Fail-closed <30 MiB compressed OCI image size gate
 │   ├── verify_image_signature.py    # Fail-closed immutable digest & Cosign keyless verifier
-│   └── remediate_sarif.py           # Read-only Gemini SARIF analyzer with guarded patch application
+│   ├── remediate_sarif.py           # Read-only Gemini SARIF analyzer with guarded patch application
+│   └── canary_probe.py              # Aurora /readyz warm-up & 5-minute synthetic error-rate/p99 probe
 ├── skills/                          # Progressive-disclosure domain skills (Terraform, Python/FastAPI, Container)
 ├── specs/
 │   ├── capabilities/                # Living system baselines
@@ -63,7 +65,18 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 | **Sub-slice 3b** | Extended upstream `agent-harness` (`v0.2.0`) with Python/FastAPI, Docker, Trivy & Semgrep skills/gates and synced into repo | Complete |
 | **Slice 4** | Shift-left CI pipeline (Gitleaks, Semgrep SARIF, Syft CycloneDX SBOM, Trivy `CRITICAL`/`HIGH`, keyless Cosign, SLSA) & verified Gemini SARIF remediation workflow | Complete |
 | **Slice 5** | Extended `platform-guardrails-aws` (`v1.1.0`) with guarded Aurora Serverless v2, ALB & CodeDeploy (**5a**) & built ephemeral app-layer Terraform stack (**5b**) | Complete |
-| **Slice 6** | Progressive canary release workflow, Aurora warm-up & 5-minute synthetic probe engine | Next |
+| **Slice 6** | Progressive canary release workflow (`canary-release.yml`), Secrets Manager DB config, Aurora warm-up & 5-minute synthetic probe (`canary_probe.py`) | Complete |
+
+## Live AWS Demo Wiring Checklist
+
+When ready to run a live end-to-end canary demo in your `dev` AWS account (and tear down afterward to return to `$1.00/mo`):
+
+1. **Provision App-Scoped OIDC Role in `platform-guardrails-aws`:** Add a `github-oidc-role` instance pinned to this repository's immutable `github_repo_id` granting ECR push/pull, ECS task registration, CodeDeploy deployment control, and Terraform state access for `apps/hardened-container-supply-chain/*`.
+2. **Configure GitHub Environment (`dev`) Variables:** Set `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `TFSTATE_BUCKET_NAME`, `ECR_REPOSITORY_URL`, `ECR_REPOSITORY_ARN`, `PLATFORM_VPC_ID`, `PLATFORM_VPC_CIDR_BLOCK`, `PLATFORM_PUBLIC_SUBNET_IDS`, `PLATFORM_PRIVATE_APP_SUBNET_IDS`, and `PLATFORM_DB_SUBNET_GROUP_NAME` from `platform-guardrails-aws` `infra/envs/dev/outputs.tf`.
+3. **Build, Sign & Attest Image:** Run **Supply Chain Security Pipeline** (`main`) to push an immutable digest to ECR, sign keyless via Cosign, and attach SLSA provenance.
+4. **Spin Up Ephemeral Stack:** Run **Ephemeral Demo Infrastructure Lifecycle** (`action=spin-up`, `desired_count=1`) and save outputs (`APP_ALB_URL`, `ECS_TASK_FAMILY`, `CODEDEPLOY_APP_NAME`, `CODEDEPLOY_DEPLOYMENT_GROUP`) into the `dev` GitHub Environment.
+5. **Run Canary Release (Healthy & Fault-Rollback Demos):** Trigger **Canary Release & Automated Rollback Engine** with a signed healthy digest (promotes 10% -> 5m probe -> 100%) or a signed fault-demo build (`enable_canary_fault_injection=true`, `fault_error_rate=0.5`) to observe automated rollback.
+6. **Teardown:** Run **Ephemeral Demo Infrastructure Lifecycle** (`action=teardown`) to destroy the ALB, Fargate tasks, and Aurora cluster and return resting spend to `$1.00/mo`.
 
 ## Local Verification
 
