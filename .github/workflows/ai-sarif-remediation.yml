@@ -1,0 +1,109 @@
+name: AI SARIF Remediation Proposal
+
+on:
+  workflow_run:
+    workflows: ["Supply Chain Security Pipeline"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Optional Supply Chain workflow run ID to fetch SARIF artifacts from"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  propose-remediation:
+    name: Propose Minimal Draft PR from SARIF
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || 'main' }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Download SARIF artifacts from triggering run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+        run: |
+          mkdir -p sarif-inputs
+          if [ -n "${RUN_ID}" ]; then
+            gh run download "${RUN_ID}" --name semgrep-sarif --dir sarif-inputs || true
+            gh run download "${RUN_ID}" --name trivy-sarif --dir sarif-inputs || true
+          fi
+          ls -la sarif-inputs
+
+      - name: Run read-only Gemini SARIF remediation analyzer
+        id: remediate
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          SARIF_ARGS=()
+          for f in sarif-inputs/*.sarif; do
+            [ -f "$f" ] && SARIF_ARGS+=(--sarif "$f")
+          done
+          if [ "${#SARIF_ARGS[@]}" -eq 0 ]; then
+            echo "::warning title=No SARIF Artifacts::No SARIF files found to analyze."
+            exit 0
+          fi
+          python3 scripts/remediate_sarif.py \
+            "${SARIF_ARGS[@]}" \
+            --apply \
+            --summary-out remediation-summary.txt
+
+      - name: Check for proposed changes
+        id: diff
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify proposed fix with fail-closed gate
+        if: steps.diff.outputs.has_changes == 'true'
+        run: |
+          python3 -m pip install --quiet pytest
+          if [ -f "requirements.txt" ]; then python3 -m pip install --quiet -r requirements.txt; fi
+          python3 scripts/verify.py
+
+      - name: Open draft remediation PR
+        if: steps.diff.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BRANCH="ai/sarif-remediation-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git add -A
+          git commit -m "fix(security): automated minimal SARIF remediation proposal"
+          git push -u origin "${BRANCH}"
+          SUMMARY=$(cat remediation-summary.txt 2>/dev/null || echo "Minimal remediation proposed from Trivy/Semgrep SARIF findings.")
+          gh pr create \
+            --draft \
+            --base main \
+            --head "${BRANCH}" \
+            --title "fix(security): AI-proposed minimal SARIF remediation" \
+            --body "## Automated SARIF Remediation Proposal
+
+          ${SUMMARY}
+
+          ### Verification
+          - Proposed by read-only Gemini API analysis of Trivy/Semgrep SARIF reports.
+          - Validated against least-privilege path boundaries and \`python3 scripts/verify.py\`.
+          - Opened as a **draft PR** for human review."

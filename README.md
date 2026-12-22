@@ -14,7 +14,7 @@ An end-to-end shift-left DevSecOps delivery repository for a Python (FastAPI) AP
 
 This repository is strictly an **Application / Delivery** repo decoupled from platform landing-zone administration:
 
-- **[`StevenDunn/agent-harness`](https://github.com/StevenDunn/agent-harness)** (`v0.1.2`): Copier template providing `AGENTS.md`, fail-closed hooks, `scripts/verify.py`, and spec/ADR discipline. Reusable Python/FastAPI, Docker, Trivy, and Semgrep guardrails are contributed upstream and synced via `copier update`.
+- **[`StevenDunn/agent-harness`](https://github.com/StevenDunn/agent-harness)** (`v0.2.0`): Copier template providing `AGENTS.md`, fail-closed hooks, `scripts/verify.py`, and progressive-disclosure skills (`terraform-guardrails`, `python-fastapi-guardrails`, `container-supply-chain-guardrails`).
 - **[`StevenDunn/platform-guardrails-aws`](https://github.com/StevenDunn/platform-guardrails-aws)** (`v1.0.0`): AWS Organizations landing zone (`dev`, `staging`, `prod` accounts), SCPs, CloudTrail, IAM Access Analyzer, consolidated budget, VPC/subnets, ECR/ECS foundations, guarded Terraform modules, and dedicated app-scoped GitHub OIDC IAM roles. All paid app-layer resources live behind explicit spin-up/teardown workflows to preserve the `$1.00/mo` resting AWS bill.
 
 ## Repository Structure
@@ -22,11 +22,13 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 ```text
 .
 ├── AGENTS.md                        # Root engineering contract (symlinked to CLAUDE.md & GEMINI.md)
-├── Dockerfile                       # Multi-stage distroless (<30MB compressed, UID 65532, read-only FS)
+├── Dockerfile                       # Multi-stage FROM scratch distroless (~17.4 MiB, UID 65532, read-only FS)
 ├── .dockerignore                    # Excludes git, secrets, tests, docs, and infra from image context
 ├── .github/workflows/
-│   ├── verify.yml                   # Fail-closed deterministic verification gate in CI
-│   └── container-security.yml       # Distroless build, <30MB size gate & live negative security tests
+│   ├── verify.yml                   # Fail-closed deterministic verification gate (pytest, Semgrep, Trivy config)
+│   ├── container-security.yml       # Distroless build, <30 MiB size gate & live negative security tests
+│   ├── supply-chain.yml             # Gitleaks, Semgrep SARIF, Syft CycloneDX SBOM, Trivy CVE, Cosign & SLSA
+│   └── ai-sarif-remediation.yml     # Read-only Gemini SARIF analyzer proposing minimal draft PRs
 ├── .tflint.hcl                      # TFLint config aligned with platform-guardrails-aws
 ├── app/                             # FastAPI + PostgreSQL API & build-gated canary fault switch
 │   ├── _build_flags.py              # Build-time CANARY_FAULT_INJECTION_ENABLED flag (default False)
@@ -38,10 +40,11 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 ├── requirements.txt                 # Minimal pinned runtime deps (FastAPI, Uvicorn, pg8000)
 ├── requirements-dev.txt             # Pinned dev/test dependencies
 ├── scripts/
-│   ├── verify.py                    # Single-command local & CI verification gate
+│   ├── verify.py                    # Single-command local & CI verification gate (agent-harness v0.2.0)
 │   ├── check_image_size.py          # Fail-closed <30 MiB compressed OCI image size gate
-│   └── verify_image_signature.py    # Fail-closed immutable digest & Cosign keyless verifier
-├── skills/                          # Progressive-disclosure domain skills
+│   ├── verify_image_signature.py    # Fail-closed immutable digest & Cosign keyless verifier
+│   └── remediate_sarif.py           # Read-only Gemini SARIF analyzer with guarded patch application
+├── skills/                          # Progressive-disclosure domain skills (Terraform, Python/FastAPI, Container)
 ├── specs/
 │   ├── capabilities/                # Living system baselines
 │   └── changes/                     # Active delta plans (Plan Before Edit)
@@ -54,10 +57,10 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 | :--- | :--- | :--- |
 | **Slice 1** | Repo foundation (`main` branch, ADRs 0002–0003, `.gitignore`, `.tflint.hcl`, `pyproject.toml`, contract tests) | Complete |
 | **Slice 2** | FastAPI + PostgreSQL service (`/healthz`, `/readyz`, `/api/v1/artifacts`), canary fault-injection build flag, unit & negative security tests | Complete |
-| **Slice 3** | `<30MB` compressed distroless Dockerfile, size gate, Cosign verifier & live negative security integration tests | Complete |
-| **Sub-slice 3b** | Extend upstream `agent-harness` with Python/FastAPI, Docker, Trivy & Semgrep skills/gates and sync via `copier update` | Next |
-| **Slice 4** | Shift-left CI pipeline (Gitleaks, Semgrep, Syft, Trivy, Cosign, SLSA) & Gemini SARIF remediation workflow | Planned |
-| **Slice 5** | Guarded AWS modules in `platform-guardrails-aws` (**5a**) & ephemeral app-layer Terraform stack (**5b**) | Planned |
+| **Slice 3** | `<30 MiB` compressed `FROM scratch` distroless Dockerfile (`17.38 MiB`), size gate, Cosign verifier & live negative security integration tests | Complete |
+| **Sub-slice 3b** | Extended upstream `agent-harness` (`v0.2.0`) with Python/FastAPI, Docker, Trivy & Semgrep skills/gates and synced into repo | Complete |
+| **Slice 4** | Shift-left CI pipeline (Gitleaks, Semgrep SARIF, Syft CycloneDX SBOM, Trivy `CRITICAL`/`HIGH`, keyless Cosign, SLSA) & Gemini SARIF remediation workflow | Complete |
+| **Slice 5** | Guarded AWS modules in `platform-guardrails-aws` (**5a**) & ephemeral app-layer Terraform stack (**5b**) | Next |
 | **Slice 6** | Progressive canary release workflow, Aurora warm-up & 5-minute synthetic probe engine | Planned |
 
 ## Local Verification
