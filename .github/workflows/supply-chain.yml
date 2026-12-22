@@ -122,6 +122,15 @@ jobs:
             --output trivy.sarif \
             --severity CRITICAL,HIGH \
             hardened-supply-chain-api:ci
+          python3 -c "
+          import json, pathlib
+          data = json.loads(pathlib.Path('trivy.sarif').read_text())
+          for run in data.get('runs', []):
+              for r in run.get('results', [])[:10]:
+                  rule = r.get('ruleId', 'unknown')
+                  msg = r.get('message', {}).get('text', '').replace('\n', ' ')[:200]
+                  print(f'::warning title=Trivy {rule}::{msg}')
+          "
 
       - name: Upload Trivy SARIF artifact
         if: always()
