@@ -24,7 +24,15 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 ├── AGENTS.md                        # Root engineering contract (symlinked to CLAUDE.md & GEMINI.md)
 ├── .github/workflows/verify.yml     # Fail-closed deterministic verification gate in CI
 ├── .tflint.hcl                      # TFLint config aligned with platform-guardrails-aws
+├── app/                             # FastAPI + PostgreSQL API & build-gated canary fault switch
+│   ├── _build_flags.py              # Build-time CANARY_FAULT_INJECTION_ENABLED flag (default False)
+│   ├── config.py                    # Immutable env/flag configuration with strict bounds
+│   ├── db.py                        # Parameterized psycopg v3 PostgreSQL & in-memory repositories
+│   ├── main.py                      # /healthz, /readyz, /api/v1/artifacts, security headers
+│   └── models.py                    # Strict Pydantic v2 models (immutable sha256 digests)
 ├── docs/adr/                        # Append-only Architecture Decision Records (ADR-0001..0003)
+├── requirements.txt                 # Minimal pinned runtime deps (FastAPI, Uvicorn, psycopg)
+├── requirements-dev.txt             # Pinned dev/test dependencies
 ├── scripts/verify.py                # Single-command local & CI verification gate
 ├── skills/                          # Progressive-disclosure domain skills
 ├── specs/
@@ -38,7 +46,7 @@ This repository is strictly an **Application / Delivery** repo decoupled from pl
 | Slice | Scope | Status |
 | :--- | :--- | :--- |
 | **Slice 1** | Repo foundation (`main` branch, ADRs 0002–0003, `.gitignore`, `.tflint.hcl`, `pyproject.toml`, contract tests) | Complete |
-| **Slice 2** | FastAPI + PostgreSQL service, canary fault-injection build flag, unit & integration tests | Planned |
+| **Slice 2** | FastAPI + PostgreSQL service (`/healthz`, `/readyz`, `/api/v1/artifacts`), canary fault-injection build flag, unit & negative security tests | Complete |
 | **Slice 3** | `<30MB` compressed distroless Dockerfile, size gate & negative security integration tests (+ **3b** upstream `agent-harness` update) | Planned |
 | **Slice 4** | Shift-left CI pipeline (Gitleaks, Semgrep, Syft, Trivy, Cosign, SLSA) & Gemini SARIF remediation workflow | Planned |
 | **Slice 5** | Guarded AWS modules in `platform-guardrails-aws` (**5a**) & ephemeral app-layer Terraform stack (**5b**) | Planned |
