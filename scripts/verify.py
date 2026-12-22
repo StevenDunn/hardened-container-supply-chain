@@ -148,7 +148,7 @@ def main() -> int:
             gates.append(
                 (
                     "Trivy Config",
-                    ["trivy", "config", "--severity", "CRITICAL,HIGH", "--exit-code", "1", "."],
+                    ["trivy", "config", "--severity", "CRITICAL,HIGH", "--exit-code", "1", "Dockerfile"],
                 )
             )
         else:

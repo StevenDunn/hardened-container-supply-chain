@@ -95,7 +95,10 @@ jobs:
         run: python3 scripts/check_image_size.py hardened-supply-chain-api:ci --max-mb 30
 
       - name: Install Syft
-        run: curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sudo sh -s -- -b /usr/local/bin v1.21.0
+        run: |
+          curl -sSfL https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz \
+            | tar -xz -C /tmp syft
+          sudo mv /tmp/syft /usr/local/bin/syft
 
       - name: Generate CycloneDX SBOM
         run: syft docker:hardened-supply-chain-api:ci -o cyclonedx-json=sbom.cdx.json
