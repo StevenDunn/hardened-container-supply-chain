@@ -1,0 +1,10 @@
+[project]
+name = "hardened-container-supply-chain"
+version = "0.1.0"
+description = "Hardened Container Supply Chain, Shift-Left Security & Canary Release Engine"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]

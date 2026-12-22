@@ -1,84 +1,57 @@
-# Agent Harness
+# Hardened Container Supply Chain, Shift-Left Security & Canary Release Engine
 
-A framework-free, spec-driven repository template for AI coding agents (`agy` / Gemini CLI and Claude Code) with deterministic, fail-closed verification gates.
+An end-to-end shift-left DevSecOps delivery repository for a Python (FastAPI) API backed by PostgreSQL, featuring `<30MB` compressed distroless containers, cryptographic supply-chain attestations, automated progressive canary delivery with rollback, and AI-assisted security remediation.
+
+## Architecture Overview
+
+- **Application & Data:** Python 3.12 FastAPI service backed by PostgreSQL (containerized locally/CI; **Amazon Aurora Serverless v2** `min=0 ACU` with a pre-canary warm-up probe in AWS). Includes a canary build-flag fault-injection switch for deterministic rollback demos.
+- **Hardened Container:** Multi-stage build targeting a digest-pinned `gcr.io/distroless/python3-debian12:nonroot` runtime (`<30MB` compressed OCI transfer size, non-root UID, read-only root filesystem, ephemeral `/tmp`).
+- **Shift-Left Supply-Chain Gates:** Gitleaks secret scanning, Semgrep SAST (SARIF), Syft CycloneDX SBOM, Trivy CVE blocking (`CRITICAL`/`HIGH`), keyless Sigstore Cosign signing + verification, and GitHub Artifact Attestations (SLSA provenance).
+- **Canary Release Engine:** AWS CodeDeploy for ECS (`CodeDeployDefault.ECSCanary10Percent5Minutes`) with ALB weighted target groups, CloudWatch Alarms, and a 5-minute GitHub Actions synthetic probe enforcing error-rate and p99 latency SLOs with automatic rollback.
+- **AI-Assisted Security Workflow:** Continuous negative security integration tests (read-only root FS enforcement, non-root UID, unsigned digest rejection) paired with a read-only Gemini API CI workflow that proposes minimal remediation draft PRs from Trivy/Semgrep SARIF findings.
+
+## Related Repositories & Platform Boundary
+
+This repository is strictly an **Application / Delivery** repo decoupled from platform landing-zone administration:
+
+- **[`StevenDunn/agent-harness`](https://github.com/StevenDunn/agent-harness)** (`v0.1.2`): Copier template providing `AGENTS.md`, fail-closed hooks, `scripts/verify.py`, and spec/ADR discipline. Reusable Python/FastAPI, Docker, Trivy, and Semgrep guardrails are contributed upstream and synced via `copier update`.
+- **[`StevenDunn/platform-guardrails-aws`](https://github.com/StevenDunn/platform-guardrails-aws)** (`v1.0.0`): AWS Organizations landing zone (`dev`, `staging`, `prod` accounts), SCPs, CloudTrail, IAM Access Analyzer, consolidated budget, VPC/subnets, ECR/ECS foundations, guarded Terraform modules, and dedicated app-scoped GitHub OIDC IAM roles. All paid app-layer resources live behind explicit spin-up/teardown workflows to preserve the `$1.00/mo` resting AWS bill.
 
 ## Repository Structure
 
 ```text
 .
-├── AGENTS.md                        # Root engineering contract (<150 lines)
-├── CLAUDE.md -> AGENTS.md           # Symlink for Claude Code
-├── GEMINI.md -> AGENTS.md           # Symlink for agy / Gemini CLI
-├── .gemini/
-│   └── hooks.json                   # Pre/post-tool guardrail hooks for agy
-├── .claude/
-│   └── settings.json                # Mirror permissions & hooks for Claude Code
-├── .github/
-│   └── workflows/
-│       └── verify.yml               # CI enforcement running scripts/verify.py
-├── skills/                          # Progressive-disclosure domain workflows (agentskills.io)
-│   └── terraform-guardrails/
-│       └── SKILL.md
+├── AGENTS.md                        # Root engineering contract (symlinked to CLAUDE.md & GEMINI.md)
+├── .github/workflows/verify.yml     # Fail-closed deterministic verification gate in CI
+├── .tflint.hcl                      # TFLint config aligned with platform-guardrails-aws
+├── docs/adr/                        # Append-only Architecture Decision Records (ADR-0001..0003)
+├── scripts/verify.py                # Single-command local & CI verification gate
+├── skills/                          # Progressive-disclosure domain skills
 ├── specs/
 │   ├── capabilities/                # Living system baselines
-│   └── changes/                     # Active delta specs & execution plans
-├── docs/
-│   └── adr/
-│       ├── INDEX.md                 # Append-only Architecture Decision Record index
-│       ├── INDEX.md.jinja           # Renders clean ADR-0001-only INDEX.md for new repos
-│       ├── ADR-0001-harness.md      # Shared baseline ADR copied to downstream repos
-│       └── ADR-0002-copier-template-sync.md  # Template-only ADR (excluded by Copier)
-├── scripts/
-│   └── verify.py                    # Single-command deterministic verification gate
-├── copier.yaml                      # Copier template config (excluded from generated repos)
-├── {{_copier_conf.answers_file}}.jinja  # Renders .copier-answers.yml for copier update
-├── infra/                           # Terraform environments & modules
-└── tests/                           # Automated test suite (pytest)
+│   └── changes/                     # Active delta plans (Plan Before Edit)
+└── tests/                           # Automated pytest suite & negative security tests
 ```
 
-## Core Operating Principles
+## Development Progress
 
-* **Single Root Contract (`AGENTS.md`):** Shared instructions symlinked to `CLAUDE.md` and `GEMINI.md` so both CLIs follow identical rules without duplicating context.
-* **Plan Before Edit (`specs/`):** Write or update a delta spec in `specs/changes/<slug>.md` with target files, invariants, and teardown/rollback steps before modifying code.
-* **Append-Only Decisions (`docs/adr/`):** Log architectural choices in `docs/adr/INDEX.md` before implementation. Accepted ADRs are immutable; supersede rather than overwrite.
-* **Progressive Disclosure (`skills/`):** Keep domain-specific rules (such as `skills/terraform-guardrails/SKILL.md`) out of the root prompt until a task matches.
-* **Fail-Closed Gates (`scripts/verify.py` + hooks):** Block destructive commands (`terraform apply -auto-approve`, `terraform destroy -auto-approve`, static IAM key creation) pre-execution and run secret scans, JSON config validation, ADR checks, `terraform fmt`/`validate`, `checkov`, and `pytest` automatically after edits and in CI.
+| Slice | Scope | Status |
+| :--- | :--- | :--- |
+| **Slice 1** | Repo foundation (`main` branch, ADRs 0002–0003, `.gitignore`, `.tflint.hcl`, `pyproject.toml`, contract tests) | Complete |
+| **Slice 2** | FastAPI + PostgreSQL service, canary fault-injection build flag, unit & integration tests | Planned |
+| **Slice 3** | `<30MB` compressed distroless Dockerfile, size gate & negative security integration tests (+ **3b** upstream `agent-harness` update) | Planned |
+| **Slice 4** | Shift-left CI pipeline (Gitleaks, Semgrep, Syft, Trivy, Cosign, SLSA) & Gemini SARIF remediation workflow | Planned |
+| **Slice 5** | Guarded AWS modules in `platform-guardrails-aws` (**5a**) & ephemeral app-layer Terraform stack (**5b**) | Planned |
+| **Slice 6** | Progressive canary release workflow, Aurora warm-up & 5-minute synthetic probe engine | Planned |
 
-## Bootstrapping a New Project
+## Local Verification
 
-Install [Copier](https://copier.readthedocs.io/) (`>=9.0.0`), scaffold a new repository from `agent-harness` (instead of GitHub's "Use this template", so template-only files are excluded and `.copier-answers.yml` is generated), push it to GitHub, and run the local verification gate:
+Run the fail-closed verification gate locally at any time:
 
 ```bash
-copier copy gh:StevenDunn/agent-harness <new-repo-name>
-cd <new-repo-name>
-git init && git add -A && git commit -m "Initial commit from agent-harness"
-gh repo create <new-repo-name> --private --source=. --remote=origin --push
 python3 scripts/verify.py
 ```
 
-## Syncing Harness Updates
+## Architecture Decision Records
 
-Copier records the template version and answers in `.copier-answers.yml`. Whenever a new SemVer tag (e.g., `v0.1.0`, `v0.2.0`) is pushed to `agent-harness`, pull harness updates into any downstream repository with a clean working tree:
-
-```bash
-copier check-update
-copier update
-python3 scripts/verify.py
-```
-
-Project-owned files (`README.md`, `docs/adr/INDEX.md`) are protected via `_skip_if_exists`, and `CLAUDE.md`/`GEMINI.md` symlinks are preserved automatically.
-
-To adopt Copier in an existing repository created before `.copier-answers.yml` tracking (e.g., via GitHub Templates), run `copier copy gh:StevenDunn/agent-harness .` once inside the repo to generate `.copier-answers.yml` and commit it.
-
-### Releasing a Harness Version
-
-After merging changes to `main` in `agent-harness`, tag the release so `copier update` resolves it:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-## Verification Gate
-
-Run `python3 scripts/verify.py` locally at any time. Gates execute cheapest-first and skip optional toolchains (`infra/`, `tests/`) until files exist in those directories.
+See [`docs/adr/INDEX.md`](docs/adr/INDEX.md) for all accepted decisions (`ADR-0001` through `ADR-0003`).
