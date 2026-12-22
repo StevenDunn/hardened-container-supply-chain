@@ -57,7 +57,10 @@ jobs:
 
       - name: Install Trivy
         if: steps.detect.outputs.has_dockerfile == 'true'
-        run: curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin v0.60.0
+        run: |
+          curl -sSfL https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            | tar -xz -C /tmp trivy
+          sudo mv /tmp/trivy /usr/local/bin/trivy
 
       - name: Run fail-closed verification gate
         run: python3 scripts/verify.py
