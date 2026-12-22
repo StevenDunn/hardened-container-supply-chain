@@ -11,9 +11,9 @@ on:
         type: string
         default: ""
       model:
-        description: "Optional Gemini model ID (default: gemini-3.8-flash)"
+        description: "Optional Gemini model ID (default: gemini-3.5-flash-lite)"
         type: string
-        default: "gemini-3.8-flash"
+        default: "gemini-3.5-flash-lite"
 
 permissions:
   contents: write
@@ -44,21 +44,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
         run: |
-          mkdir -p sarif-inputs
+          mkdir -p /tmp/sarif-inputs
           if [ -n "${RUN_ID}" ]; then
-            gh run download "${RUN_ID}" --name semgrep-sarif --dir sarif-inputs || true
-            gh run download "${RUN_ID}" --name trivy-sarif --dir sarif-inputs || true
+            gh run download "${RUN_ID}" --name semgrep-sarif --dir /tmp/sarif-inputs || true
+            gh run download "${RUN_ID}" --name trivy-sarif --dir /tmp/sarif-inputs || true
           fi
-          ls -la sarif-inputs
+          ls -la /tmp/sarif-inputs
 
       - name: Run read-only Gemini SARIF remediation analyzer
         id: remediate
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ inputs.model || 'gemini-3.8-flash' }}
+          GEMINI_MODEL: ${{ inputs.model || 'gemini-3.5-flash-lite' }}
         run: |
           SARIF_ARGS=()
-          for f in sarif-inputs/*.sarif; do
+          for f in /tmp/sarif-inputs/*.sarif; do
             [ -f "$f" ] && SARIF_ARGS+=(--sarif "$f")
           done
           if [ "${#SARIF_ARGS[@]}" -eq 0 ]; then
@@ -68,7 +68,7 @@ jobs:
           python3 scripts/remediate_sarif.py \
             "${SARIF_ARGS[@]}" \
             --apply \
-            --summary-out remediation-summary.txt
+            --summary-out /tmp/remediation-summary.txt
 
       - name: Check for proposed changes
         id: diff
@@ -98,7 +98,7 @@ jobs:
           git add -A
           git commit -m "fix(security): automated minimal SARIF remediation proposal"
           git push -u origin "${BRANCH}"
-          SUMMARY=$(cat remediation-summary.txt 2>/dev/null || echo "Minimal remediation proposed from Trivy/Semgrep SARIF findings.")
+          SUMMARY=$(cat /tmp/remediation-summary.txt 2>/dev/null || echo "Minimal remediation proposed from Trivy/Semgrep SARIF findings.")
           gh pr create \
             --draft \
             --base main \

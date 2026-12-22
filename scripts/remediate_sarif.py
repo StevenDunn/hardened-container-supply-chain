@@ -16,7 +16,7 @@ import sys
 from typing import Callable
 import urllib.request
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 PROTECTED_PREFIXES = (
     ".git/",
     ".github/workflows/",
@@ -193,7 +193,7 @@ def call_gemini_api(
         },
         method="POST",
     )
-    with urlopen(req, timeout=60) as resp:
+    with urlopen(req, timeout=120) as resp:
         body = json.loads(resp.read().decode("utf-8"))
 
     text = body["candidates"][0]["content"]["parts"][0]["text"]
