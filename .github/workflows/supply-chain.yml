@@ -1,0 +1,220 @@
+name: Supply Chain Security Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      enable_canary_fault_injection:
+        description: "Build canary fault-demo image (sets CANARY_FAULT_INJECTION_ENABLED=true)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-sast:
+    name: Gitleaks & Semgrep SAST
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full history for secret scan
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Gitleaks
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.2/gitleaks_8.24.2_linux_x64.tar.gz \
+            | tar -xz -C /tmp gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
+
+      - name: Run Gitleaks secret scan (fail-closed)
+        run: gitleaks detect --source . --verbose --redact --exit-code 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep
+        run: python3 -m pip install --quiet semgrep
+
+      - name: Run Semgrep SAST and emit SARIF (fail-closed)
+        id: semgrep
+        run: |
+          semgrep \
+            --config p/python \
+            --config p/owasp-top-ten \
+            --sarif \
+            --output semgrep.sarif \
+            --error \
+            app/
+
+      - name: Upload Semgrep SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: ignore
+
+  build-sbom-scan-sign:
+    name: Build, SBOM, Trivy CVE, Cosign & SLSA
+    needs: [secret-and-sast]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      image_digest: ${{ steps.ecr-push.outputs.digest }}
+      image_ref: ${{ steps.ecr-push.outputs.image_ref }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Build hardened distroless image
+        env:
+          FAULT_FLAG: ${{ inputs.enable_canary_fault_injection == true && 'true' || 'false' }}
+        run: |
+          docker build \
+            --build-arg ENABLE_CANARY_FAULT_INJECTION="${FAULT_FLAG}" \
+            -t hardened-supply-chain-api:ci \
+            .
+
+      - name: Enforce <30 MiB compressed image size gate
+        run: python3 scripts/check_image_size.py hardened-supply-chain-api:ci --max-mb 30
+
+      - name: Install Syft
+        run: |
+          curl -sSfL https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz \
+            | tar -xz -C /tmp syft
+          sudo mv /tmp/syft /usr/local/bin/syft
+
+      - name: Generate CycloneDX SBOM
+        run: syft docker:hardened-supply-chain-api:ci -o cyclonedx-json=sbom.cdx.json
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyclonedx-sbom
+          path: sbom.cdx.json
+
+      - name: Install Trivy
+        run: |
+          curl -sSfL https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            | tar -xz -C /tmp trivy
+          sudo mv /tmp/trivy /usr/local/bin/trivy
+
+      - name: Generate Trivy SARIF report
+        run: |
+          trivy image \
+            --format sarif \
+            --output trivy.sarif \
+            --severity CRITICAL,HIGH \
+            hardened-supply-chain-api:ci
+          python3 -c "
+          import json, pathlib
+          data = json.loads(pathlib.Path('trivy.sarif').read_text())
+          for run in data.get('runs', []):
+              for r in run.get('results', [])[:10]:
+                  rule = r.get('ruleId', 'unknown')
+                  msg = r.get('message', {}).get('text', '').replace('\n', ' ')[:200]
+                  print(f'::warning title=Trivy {rule}::{msg}')
+          "
+
+      - name: Upload Trivy SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-sarif
+          path: trivy.sarif
+          if-no-files-found: ignore
+
+      - name: Enforce Trivy CRITICAL/HIGH CVE gate (fail-closed)
+        run: |
+          trivy image \
+            --severity CRITICAL,HIGH \
+            --exit-code 1 \
+            hardened-supply-chain-api:ci
+
+      - name: Install Sigstore Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Negative security check — reject mutable tags in verifier
+        run: |
+          if python3 scripts/verify_image_signature.py \
+            "hardened-supply-chain-api:ci" \
+            --identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/.*"; then
+            echo "ERROR: Mutable tag unexpectedly accepted" >&2
+            exit 1
+          fi
+          echo "[PASS] Mutable tag rejected fail-closed"
+
+      - name: Configure AWS credentials via GitHub OIDC
+        if: |
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          vars.AWS_DEPLOY_ROLE_ARN != '' &&
+          vars.ECR_REPOSITORY_URL != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Login to Amazon ECR
+        if: |
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          vars.AWS_DEPLOY_ROLE_ARN != '' &&
+          vars.ECR_REPOSITORY_URL != ''
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push immutable image tag to Amazon ECR
+        id: ecr-push
+        if: |
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          vars.AWS_DEPLOY_ROLE_ARN != '' &&
+          vars.ECR_REPOSITORY_URL != ''
+        env:
+          ECR_REPO: ${{ vars.ECR_REPOSITORY_URL }}
+        run: |
+          IMAGE_TAG="sha-${GITHUB_SHA::12}"
+          if [ "${{ inputs.enable_canary_fault_injection }}" = "true" ]; then
+            IMAGE_TAG="${IMAGE_TAG}-canary-fault"
+          fi
+          docker tag hardened-supply-chain-api:ci "${ECR_REPO}:${IMAGE_TAG}"
+          docker push "${ECR_REPO}:${IMAGE_TAG}"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${ECR_REPO}:${IMAGE_TAG}" | awk -F'@' '{print $2}')
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=${ECR_REPO}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Sign immutable digest with keyless Sigstore Cosign
+        if: steps.ecr-push.outputs.image_ref != ''
+        env:
+          IMAGE_REF: ${{ steps.ecr-push.outputs.image_ref }}
+        run: cosign sign --yes "${IMAGE_REF}"
+
+      - name: Verify keyless Cosign signature (fail-closed)
+        if: steps.ecr-push.outputs.image_ref != ''
+        env:
+          IMAGE_REF: ${{ steps.ecr-push.outputs.image_ref }}
+        run: |
+          python3 scripts/verify_image_signature.py \
+            "${IMAGE_REF}" \
+            --identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/supply-chain\\.yml@.*"
+
+      - name: Generate GitHub SLSA Build Provenance Attestation
+        if: steps.ecr-push.outputs.image_ref != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ vars.ECR_REPOSITORY_URL }}
+          subject-digest: ${{ steps.ecr-push.outputs.digest }}
+          push-to-registry: true

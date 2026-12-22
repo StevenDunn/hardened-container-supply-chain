@@ -2,10 +2,11 @@
 """Deterministic fail-closed verification gate for agentic edits."""
 
 import json
+from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 SECRET_PATTERNS = [
     re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
@@ -20,6 +21,9 @@ JSON_CONFIG_FILES = [
     Path(".gemini/hooks.json"),
     Path(".claude/settings.json"),
 ]
+
+ROOT_USER_RE = re.compile(r"(?im)^\s*USER\s+(?:root|0(?::\S*)?)\s*$")
+NONROOT_USER_RE = re.compile(r"(?im)^\s*USER\s+\S+")
 
 
 def scan_secrets() -> list[str]:
@@ -50,6 +54,30 @@ def validate_json_configs() -> list[str]:
     return errors
 
 
+def validate_dockerfile() -> list[str]:
+    dockerfile = Path("Dockerfile")
+    if not dockerfile.exists():
+        return []
+
+    errors: list[str] = []
+    if not Path(".dockerignore").exists():
+        errors.append("Dockerfile exists without a companion .dockerignore file")
+
+    text = dockerfile.read_text(encoding="utf-8")
+    stages = re.split(r"(?im)^\s*FROM\s+", text)
+    if len(stages) < 2:
+        errors.append("Dockerfile has no valid FROM stage")
+        return errors
+
+    final_stage = stages[-1]
+    if ROOT_USER_RE.search(final_stage):
+        errors.append("Dockerfile final stage must not run as root (USER root / USER 0)")
+    elif not NONROOT_USER_RE.search(final_stage):
+        errors.append("Dockerfile final stage must declare an explicit non-root USER")
+
+    return errors
+
+
 def run_cmd(label: str, cmd: list[str]) -> bool:
     print(f"[gate] {label}: {' '.join(cmd)}")
     proc = subprocess.run(cmd, text=True)
@@ -71,6 +99,13 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
+    docker_errors = validate_dockerfile()
+    if docker_errors:
+        print("[FAIL] Dockerfile hardening validation failed:", file=sys.stderr)
+        for err in docker_errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+
     gates: list[tuple[str, list[str]]] = [
         ("ADR Index Check", ["python3", "-c", "assert __import__('pathlib').Path('docs/adr/INDEX.md').exists()"]),
     ]
@@ -82,6 +117,42 @@ def main() -> int:
             gates.append(("Pytest Suite", ["pytest", "-q"]))
         else:
             print("[skip] Pytest Suite: no test_*.py or *_test.py files found in tests/")
+
+    python_app_dirs = [
+        str(d)
+        for d in (Path("app"), Path("src"))
+        if d.exists() and any(d.rglob("*.py"))
+    ]
+    if python_app_dirs:
+        if shutil.which("semgrep"):
+            gates.append(
+                (
+                    "Semgrep SAST",
+                    [
+                        "semgrep",
+                        "--config",
+                        "p/python",
+                        "--config",
+                        "p/owasp-top-ten",
+                        "--error",
+                        "--quiet",
+                        *python_app_dirs,
+                    ],
+                )
+            )
+        else:
+            print("[skip] Semgrep SAST: semgrep binary not found on PATH (enforced in CI)")
+
+    if Path("Dockerfile").exists():
+        if shutil.which("trivy"):
+            gates.append(
+                (
+                    "Trivy Config",
+                    ["trivy", "config", "--severity", "CRITICAL,HIGH", "--exit-code", "1", "Dockerfile"],
+                )
+            )
+        else:
+            print("[skip] Trivy Config: trivy binary not found on PATH (enforced in CI)")
 
     infra_dir = Path("infra")
     if infra_dir.exists() and any(infra_dir.rglob("*.tf")):
