@@ -193,3 +193,45 @@ def test_agent_harness_v0_2_0_skills_synced() -> None:
         "skills/container-supply-chain-guardrails/SKILL.md",
     ):
         assert (REPO_ROOT / skill).is_file(), f"Missing synced skill: {skill}"
+
+
+def test_trivy_findings_include_requirements_and_dockerfile_in_prompt(tmp_path: Path) -> None:
+    (tmp_path / "requirements.txt").write_text("pg8000==1.31.2\n", encoding="utf-8")
+    (tmp_path / "Dockerfile").write_text("FROM scratch\nUSER 65532:65532\n", encoding="utf-8")
+
+    finding = remediate_sarif.SarifFinding(
+        tool="Trivy",
+        rule_id="CVE-2025-61385",
+        level="error",
+        uri="usr/local/lib/python3.12/site-packages/pg8000-1.31.2.dist-info/METADATA",
+        start_line=1,
+        message="Upgrade pg8000 to 1.31.5",
+    )
+    prompt = remediate_sarif.build_prompt(tmp_path, [finding])
+    assert "### File: requirements.txt" in prompt
+    assert "pg8000==1.31.2" in prompt
+    assert "### File: Dockerfile" in prompt
+
+
+def test_call_gemini_api_sends_key_in_header_not_url() -> None:
+    captured_req = {}
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self) -> bytes:
+            body = {"candidates": [{"content": {"parts": [{"text": '{"summary":"ok","edits":[]}'}]}}]}
+            return json.dumps(body).encode("utf-8")
+
+    def fake_urlopen(req, timeout=60):
+        captured_req["url"] = req.full_url
+        captured_req["headers"] = dict(req.header_items())
+        return FakeResp()
+
+    remediate_sarif.call_gemini_api("hi", api_key="secret-test-key", urlopen=fake_urlopen)
+    assert "secret-test-key" not in captured_req["url"]
+    assert captured_req["headers"].get("X-goog-api-key") == "secret-test-key"

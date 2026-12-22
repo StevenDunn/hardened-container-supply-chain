@@ -133,22 +133,30 @@ def build_prompt(repo_root: Path, findings: list[SarifFinding]) -> str:
         f"- [{f.tool}] ({f.level}) {f.rule_id} at {f.uri}:{f.start_line} — {f.message}"
         for f in findings[:25]
     ]
+    candidate_uris: list[str] = []
+    for f in findings[:25]:
+        if f.uri:
+            candidate_uris.append(f.uri)
+    if any("trivy" in f.tool.lower() for f in findings):
+        candidate_uris.extend(["requirements.txt", "Dockerfile"])
+
     excerpts: list[str] = []
     seen_uris: set[str] = set()
-    for f in findings[:25]:
-        if not f.uri or f.uri in seen_uris:
+    for uri in candidate_uris:
+        if not uri or uri in seen_uris:
             continue
-        seen_uris.add(f.uri)
+        seen_uris.add(uri)
         try:
-            target = validate_edit_target(repo_root, f.uri)
+            target = validate_edit_target(repo_root, uri)
         except ValueError:
             continue
         text = target.read_text(encoding="utf-8", errors="replace")[:8000]
-        excerpts.append(f"### File: {f.uri}\n```\n{text}\n```")
+        excerpts.append(f"### File: {uri}\n```\n{text}\n```")
 
     return (
         "You are a read-only DevSecOps remediation assistant. Propose the minimal, "
         "surgical code or dependency fix for the following SARIF security findings. "
+        "If a finding is already remediated in the current files shown below, return an empty edits list. "
         "Do NOT suppress findings with ignore/nosemgrep comments unless genuinely false positive. "
         "Do NOT modify workflows, ADRs, or scripts/verify.py.\n\n"
         "Respond ONLY with valid JSON matching this schema:\n"
@@ -168,11 +176,8 @@ def call_gemini_api(
     model: str = DEFAULT_GEMINI_MODEL,
     urlopen: Callable = urllib.request.urlopen,
 ) -> dict:
-    """Invoke Gemini generateContent REST API and parse the structured JSON remediation."""
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:generateContent?key={api_key}"
-    )
+    """Invoke Gemini generateContent REST API using x-goog-api-key header (never in URL)."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -183,7 +188,10 @@ def call_gemini_api(
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
     with urlopen(req, timeout=60) as resp:
@@ -191,6 +199,12 @@ def call_gemini_api(
 
     text = body["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(text)
+
+
+def _emit_ci_annotation(level: str, title: str, message: str) -> None:
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        clean = message.replace("\n", " ").strip()[:300]
+        print(f"::{level} title={title}::{clean}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -229,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     findings = parse_sarif_files([Path(p) for p in args.sarif])
     if not findings:
         print("[PASS] No actionable SARIF findings to remediate.")
+        _emit_ci_annotation("notice", "AI Remediation", "No actionable SARIF findings.")
         return 0
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -238,12 +253,18 @@ def main(argv: list[str] | None = None) -> int:
             f"{len(findings)} SARIF finding(s)."
         )
         print(f"[WARN] {msg}", file=sys.stderr)
-        if os.getenv("GITHUB_ACTIONS") == "true":
-            print(f"::warning title=AI Remediation Skipped::{msg}")
+        _emit_ci_annotation("warning", "AI Remediation Skipped", msg)
         return 0
 
     prompt = build_prompt(repo_root, findings)
-    proposal = call_gemini_api(prompt, api_key=api_key, model=args.model)
+    try:
+        proposal = call_gemini_api(prompt, api_key=api_key, model=args.model)
+    except Exception as exc:  # noqa: BLE001
+        err_msg = f"Gemini API call failed ({type(exc).__name__}): {exc}".replace(api_key, "[REDACTED]")
+        print(f"[FAIL] {err_msg}", file=sys.stderr)
+        _emit_ci_annotation("error", "AI Remediation API Error", err_msg)
+        return 1
+
     summary = str(proposal.get("summary", "Automated SARIF security remediation"))
     edits = proposal.get("edits", [])
 
@@ -251,12 +272,22 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.summary_out).write_text(summary + "\n", encoding="utf-8")
 
     if not edits:
-        print(f"[WARN] Gemini proposed no code edits. Summary: {summary}")
+        msg = f"Gemini proposed no code edits. Summary: {summary}"
+        print(f"[PASS] {msg}")
+        _emit_ci_annotation("notice", "AI Remediation Result", msg)
         return 0
 
     if args.apply:
-        modified = apply_remediation_edits(repo_root, edits)
-        print(f"[PASS] Applied minimal remediation edits to: {', '.join(modified)}")
+        try:
+            modified = apply_remediation_edits(repo_root, edits)
+        except ValueError as exc:
+            err_msg = f"Rejected proposed edit: {exc}"
+            print(f"[FAIL] {err_msg}", file=sys.stderr)
+            _emit_ci_annotation("error", "AI Remediation Guardrail", err_msg)
+            return 1
+        msg = f"Applied minimal remediation edits to: {', '.join(modified)} ({summary})"
+        print(f"[PASS] {msg}")
+        _emit_ci_annotation("notice", "AI Remediation Applied", msg)
     else:
         print(json.dumps(proposal, indent=2))
     return 0
