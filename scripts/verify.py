@@ -180,7 +180,10 @@ def main() -> int:
 
     for label, cmd in gates:
         if not run_cmd(label, cmd):
-            print(f"[FAIL] Gate failed: {label}", file=sys.stderr)
+            msg = f"Gate failed: {label}"
+            print(f"[FAIL] {msg}", file=sys.stderr)
+            if __import__("os").getenv("GITHUB_ACTIONS") == "true":
+                print(f"::error title=Verification Gate Failed::{msg}")
             return 1
 
     print("[PASS] All deterministic gates succeeded.")
