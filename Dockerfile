@@ -5,6 +5,7 @@ FROM cgr.dev/chainguard/python:latest-dev AS builder
 
 ARG ENABLE_CANARY_FAULT_INJECTION=false
 
+USER root
 WORKDIR /app
 
 RUN python -m venv /app/venv
