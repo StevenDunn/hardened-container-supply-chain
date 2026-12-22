@@ -1,0 +1,40 @@
+name: Container Hardening & Negative Security Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container-security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: python3 -m pip install --quiet pytest
+
+      - name: Build hardened distroless image
+        run: |
+          docker build \
+            --build-arg ENABLE_CANARY_FAULT_INJECTION=false \
+            -t hardened-supply-chain-api:ci \
+            .
+
+      - name: Enforce <30 MiB compressed image size gate
+        run: python3 scripts/check_image_size.py hardened-supply-chain-api:ci --max-mb 30
+
+      - name: Run live negative container security integration tests
+        env:
+          HARDENED_TEST_IMAGE: hardened-supply-chain-api:ci
+        run: pytest -q tests/test_container_security.py
