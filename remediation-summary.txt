@@ -1,0 +1,1 @@
+The pg8000 dependency is already updated to version 1.31.5 in requirements.txt, which fixes CVE-2025-61385.
