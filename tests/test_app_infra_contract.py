@@ -1,35 +1,27 @@
-"""Contract tests for Sub-slice 5b app-layer Terraform stack and demo lifecycle workflow."""
+"""Contract tests for multi-environment (dev/staging/prod) app-layer Terraform and lifecycle workflow."""
 
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-INFRA_DEV = REPO_ROOT / "infra" / "envs" / "dev"
+STACK_MODULE = REPO_ROOT / "infra" / "modules" / "canary-app-stack"
+V1_1_0_SHA = "cbe52e398362b97154943f724921c379aac4ba33"
 
 
-def test_app_infra_files_exist_and_pin_platform_modules_v1_1_0() -> None:
-    for filename in (
-        "versions.tf",
-        "variables.tf",
-        "main.tf",
-        "outputs.tf",
-        "terraform.tfvars.example",
-        "backend.tfbackend.example",
-    ):
-        assert (INFRA_DEV / filename).is_file(), f"missing infra/envs/dev/{filename}"
+def test_reusable_canary_app_stack_pins_platform_modules_by_commit_sha() -> None:
+    for filename in ("versions.tf", "variables.tf", "main.tf", "outputs.tf"):
+        assert (STACK_MODULE / filename).is_file(), f"missing canary-app-stack/{filename}"
 
-    main_tf = (INFRA_DEV / "main.tf").read_text(encoding="utf-8")
-    v1_1_0_sha = "cbe52e398362b97154943f724921c379aac4ba33"
+    main_tf = (STACK_MODULE / "main.tf").read_text(encoding="utf-8")
     expected_modules = [
-        f"guarded-security-group?ref={v1_1_0_sha}",
-        f"guarded-aurora-postgres?ref={v1_1_0_sha}",
-        f"guarded-alb?ref={v1_1_0_sha}",
-        f"guarded-ecs-fargate?ref={v1_1_0_sha}",
-        f"guarded-codedeploy-ecs?ref={v1_1_0_sha}",
+        f"guarded-security-group?ref={V1_1_0_SHA}",
+        f"guarded-aurora-postgres?ref={V1_1_0_SHA}",
+        f"guarded-alb?ref={V1_1_0_SHA}",
+        f"guarded-ecs-fargate?ref={V1_1_0_SHA}",
+        f"guarded-codedeploy-ecs?ref={V1_1_0_SHA}",
     ]
     for mod in expected_modules:
-        assert mod in main_tf, f"Expected pinned platform module {mod!r} in infra/envs/dev/main.tf"
+        assert mod in main_tf, f"Expected pinned platform module {mod!r} in canary-app-stack/main.tf"
 
-    # Guardrails: CODE_DEPLOY controller, non-root 65532, canary 10%/5min, Aurora min=0
     assert 'deployment_controller_type = "CODE_DEPLOY"' in main_tf
     assert 'container_user             = "65532:65532"' in main_tf
     assert 'deployment_config_name  = "CodeDeployDefault.ECSCanary10Percent5Minutes"' in main_tf
@@ -38,15 +30,40 @@ def test_app_infra_files_exist_and_pin_platform_modules_v1_1_0() -> None:
     assert "referenced_security_group_id = module.app_sg.security_group_id" in main_tf
 
 
-def test_versions_tf_enforces_standard_default_tags_and_pins() -> None:
-    versions_tf = (INFRA_DEV / "versions.tf").read_text(encoding="utf-8")
-    assert 'required_version = "~> 1.9"' in versions_tf
-    assert 'version = "~> 5.0"' in versions_tf
-    for tag in ("Project", "Environment", "ManagedBy", "Owner"):
-        assert tag in versions_tf, f"Missing required default_tag {tag!r}"
+def test_all_workload_environments_exist_with_proper_defaults() -> None:
+    for env in ("dev", "staging", "prod"):
+        env_dir = REPO_ROOT / "infra" / "envs" / env
+        for filename in (
+            "versions.tf",
+            "variables.tf",
+            "main.tf",
+            "outputs.tf",
+            "terraform.tfvars.example",
+            "backend.tfbackend.example",
+        ):
+            assert (env_dir / filename).is_file(), f"missing infra/envs/{env}/{filename}"
+
+        versions_tf = (env_dir / "versions.tf").read_text(encoding="utf-8")
+        assert 'required_version = "~> 1.9"' in versions_tf
+        assert 'version = "~> 5.0"' in versions_tf
+        for tag in ("Project", "Environment", "ManagedBy", "Owner"):
+            assert tag in versions_tf, f"Missing required default_tag {tag!r} in {env}"
+
+        main_tf = (env_dir / "main.tf").read_text(encoding="utf-8")
+        assert 'source = "../../modules/canary-app-stack"' in main_tf
+
+        backend = (env_dir / "backend.tfbackend.example").read_text(encoding="utf-8")
+        assert f"apps/hardened-container-supply-chain/{env}/terraform.tfstate" in backend
+
+    # Production enforces data/deletion protection by default
+    prod_vars = (REPO_ROOT / "infra" / "envs" / "prod" / "variables.tf").read_text(encoding="utf-8")
+    assert 'default     = "hcsc-prod"' in prod_vars
+    assert 'variable "deletion_protection"' in prod_vars
+    assert "default     = true" in prod_vars.split('variable "deletion_protection"')[1].split("}")[0]
+    assert "default     = false" in prod_vars.split('variable "skip_final_snapshot"')[1].split("}")[0]
 
 
-def test_demo_lifecycle_workflow_uses_oidc_and_no_auto_approve() -> None:
+def test_demo_lifecycle_workflow_supports_all_envs_oidc_and_no_auto_approve() -> None:
     wf = (REPO_ROOT / ".github" / "workflows" / "infra-demo-lifecycle.yml").read_text(
         encoding="utf-8"
     )
@@ -55,5 +72,7 @@ def test_demo_lifecycle_workflow_uses_oidc_and_no_auto_approve() -> None:
     assert "validate_immutable_digest_ref" in wf
     assert "-out=tfplan" in wf
     assert "-auto-approve" not in wf
+    for env in ("dev", "staging", "prod"):
+        assert f"- {env}" in wf
     for action in ("plan", "spin-up", "teardown"):
         assert f"- {action}" in wf
