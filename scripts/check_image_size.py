@@ -3,6 +3,7 @@
 
 import argparse
 import gzip
+import os
 import subprocess
 import sys
 
@@ -54,7 +55,11 @@ def main(argv: list[str] | None = None) -> int:
     size_bytes = measure_compressed_image_bytes(args.image)
     passed, size_mb = evaluate_size_budget(size_bytes, max_mb=args.max_mb)
     status = "PASS" if passed else "FAIL"
-    print(f"[{status}] {args.image}: compressed size = {size_mb:.2f} MiB (limit: < {args.max_mb:.2f} MiB)")
+    msg = f"[{status}] {args.image}: compressed size = {size_mb:.2f} MiB (limit: < {args.max_mb:.2f} MiB)"
+    print(msg)
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        level = "notice" if passed else "error"
+        print(f"::{level} title=Image Size Gate::{msg}")
     return 0 if passed else 1
 
 

@@ -5,7 +5,7 @@ An end-to-end shift-left DevSecOps delivery repository for a Python (FastAPI) AP
 ## Architecture Overview
 
 - **Application & Data:** Python 3.12 FastAPI service backed by PostgreSQL (containerized locally/CI; **Amazon Aurora Serverless v2** `min=0 ACU` with a pre-canary warm-up probe in AWS). Includes a canary build-flag fault-injection switch for deterministic rollback demos.
-- **Hardened Container:** Multi-stage build targeting Chainguard Wolfi distroless Python (`cgr.dev/chainguard/python:latest`, `<30MB` compressed OCI transfer size, non-root UID `65532`, no shell, read-only root filesystem, ephemeral `/tmp`).
+- **Hardened Container:** Multi-stage build assembling a `FROM scratch` distroless Python 3.12 runtime (`<30 MiB` compressed OCI transfer size, non-root UID `65532`, zero shell/package manager, read-only root filesystem, ephemeral `/tmp`).
 - **Shift-Left Supply-Chain Gates:** Gitleaks secret scanning, Semgrep SAST (SARIF), Syft CycloneDX SBOM, Trivy CVE blocking (`CRITICAL`/`HIGH`), keyless Sigstore Cosign signing + verification, and GitHub Artifact Attestations (SLSA provenance).
 - **Canary Release Engine:** AWS CodeDeploy for ECS (`CodeDeployDefault.ECSCanary10Percent5Minutes`) with ALB weighted target groups, CloudWatch Alarms, and a 5-minute GitHub Actions synthetic probe enforcing error-rate and p99 latency SLOs with automatic rollback.
 - **AI-Assisted Security Workflow:** Continuous negative security integration tests (read-only root FS enforcement, non-root UID, unsigned digest rejection) paired with a read-only Gemini API CI workflow that proposes minimal remediation draft PRs from Trivy/Semgrep SARIF findings.
