@@ -1,0 +1,90 @@
+name: Ephemeral Demo Infrastructure Lifecycle
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Lifecycle action (plan, spin-up, or teardown to return idle bill to $1.00/mo)"
+        type: choice
+        options:
+          - plan
+          - spin-up
+          - teardown
+        default: plan
+      desired_count:
+        description: "ECS Fargate desired task count for spin-up (0 = idle, 1-2 = active demo)"
+        type: string
+        default: "1"
+      container_image:
+        description: "Digest-pinned ECR image (<repo>@sha256:<64-hex>)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  lifecycle:
+    name: Terraform ${{ inputs.action }} (dev)
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate immutable image digest input
+        env:
+          IMAGE_REF: ${{ inputs.container_image }}
+        run: |
+          python3 -c "
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          import verify_image_signature
+          verify_image_signature.validate_immutable_digest_ref(os.environ['IMAGE_REF'])
+          "
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "~1.10"
+          terraform_wrapper: false
+
+      - name: Terraform Init (S3 native locking backend)
+        env:
+          TFSTATE_BUCKET: ${{ vars.TFSTATE_BUCKET_NAME }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+        run: |
+          terraform -chdir=infra/envs/dev init -input=false \
+            -backend-config="bucket=${TFSTATE_BUCKET}" \
+            -backend-config="key=apps/hardened-container-supply-chain/dev/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}" \
+            -backend-config="encrypt=true" \
+            -backend-config="use_lockfile=true"
+
+      - name: Terraform Plan (saved plan file)
+        env:
+          TF_VAR_vpc_id: ${{ vars.PLATFORM_VPC_ID }}
+          TF_VAR_vpc_cidr_block: ${{ vars.PLATFORM_VPC_CIDR_BLOCK }}
+          TF_VAR_public_subnet_ids: ${{ vars.PLATFORM_PUBLIC_SUBNET_IDS }}
+          TF_VAR_private_app_subnet_ids: ${{ vars.PLATFORM_PRIVATE_APP_SUBNET_IDS }}
+          TF_VAR_db_subnet_group_name: ${{ vars.PLATFORM_DB_SUBNET_GROUP_NAME }}
+          TF_VAR_ecr_repository_arn: ${{ vars.ECR_REPOSITORY_ARN }}
+          TF_VAR_container_image: ${{ inputs.container_image }}
+          TF_VAR_desired_count: ${{ inputs.action == 'teardown' && '0' || inputs.desired_count }}
+        run: |
+          if [ "${{ inputs.action }}" = "teardown" ]; then
+            terraform -chdir=infra/envs/dev plan -destroy -input=false -out=tfplan
+          else
+            terraform -chdir=infra/envs/dev plan -input=false -out=tfplan
+          fi
+
+      - name: Apply saved Terraform plan
+        if: inputs.action == 'spin-up' || inputs.action == 'teardown'
+        run: terraform -chdir=infra/envs/dev apply -input=false tfplan
