@@ -10,6 +10,10 @@ on:
         description: "Optional Supply Chain workflow run ID to fetch SARIF artifacts from"
         type: string
         default: ""
+      model:
+        description: "Optional Gemini model ID (default: gemini-3.8-flash)"
+        type: string
+        default: "gemini-3.8-flash"
 
 permissions:
   contents: write
@@ -51,6 +55,7 @@ jobs:
         id: remediate
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ inputs.model || 'gemini-3.8-flash' }}
         run: |
           SARIF_ARGS=()
           for f in sarif-inputs/*.sarif; do
