@@ -1,0 +1,190 @@
+name: Canary Release & Automated Rollback Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target deployment environment"
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+        default: dev
+      image_ref:
+        description: "Signed, digest-pinned ECR image (<repo>@sha256:<64-hex>)"
+        type: string
+        required: true
+      canary_duration_seconds:
+        description: "Synthetic canary evaluation window in seconds (default 300 = 5 minutes)"
+        type: string
+        default: "300"
+      max_error_rate:
+        description: "Maximum allowed 5xx error rate before rollback (0.01 = 1%)"
+        type: string
+        default: "0.01"
+      max_p99_ms:
+        description: "Maximum allowed p99 latency in ms before rollback"
+        type: string
+        default: "1000"
+      fault_error_rate:
+        description: "Optional FAULT_ERROR_RATE (honored ONLY on canary fault-demo builds)"
+        type: string
+        default: "0.0"
+      fault_latency_ms:
+        description: "Optional FAULT_LATENCY_MS (honored ONLY on canary fault-demo builds)"
+        type: string
+        default: "0"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  canary-deploy:
+    name: Canary 10% -> 5m Probe -> 100% (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Sigstore Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Enforce immutable digest & Cosign signature gate (fail-closed)
+        env:
+          IMAGE_REF: ${{ inputs.image_ref }}
+        run: |
+          python3 scripts/verify_image_signature.py \
+            "${IMAGE_REF}" \
+            --identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/supply-chain\\.yml@.*"
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Register hardened ECS task definition revision
+        id: task-def
+        env:
+          ECS_TASK_FAMILY: ${{ vars.ECS_TASK_FAMILY }}
+          IMAGE_REF: ${{ inputs.image_ref }}
+          FAULT_ERROR_RATE: ${{ inputs.fault_error_rate }}
+          FAULT_LATENCY_MS: ${{ inputs.fault_latency_ms }}
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "${ECS_TASK_FAMILY}" \
+            --query 'taskDefinition' > /tmp/current-td.json
+
+          python3 -c "
+          import json, os, pathlib
+          td = json.loads(pathlib.Path('/tmp/current-td.json').read_text())
+          for k in ('taskDefinitionArn', 'revision', 'status', 'requiresAttributes', 'compatibilities', 'registeredAt', 'registeredBy'):
+              td.pop(k, None)
+          c = td['containerDefinitions'][0]
+          c['image'] = os.environ['IMAGE_REF']
+          env_map = {e['name']: e['value'] for e in c.get('environment', [])}
+          env_map['FAULT_ERROR_RATE'] = os.environ['FAULT_ERROR_RATE']
+          env_map['FAULT_LATENCY_MS'] = os.environ['FAULT_LATENCY_MS']
+          c['environment'] = [{'name': k, 'value': v} for k, v in sorted(env_map.items())]
+          pathlib.Path('/tmp/new-td.json').write_text(json.dumps(td))
+          "
+
+          NEW_TD_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file:///tmp/new-td.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          echo "task_definition_arn=${NEW_TD_ARN}" >> "$GITHUB_OUTPUT"
+
+      - name: Start CodeDeploy 10% canary deployment (ECSCanary10Percent5Minutes)
+        id: deploy
+        env:
+          CODEDEPLOY_APP: ${{ vars.CODEDEPLOY_APP_NAME }}
+          CODEDEPLOY_GROUP: ${{ vars.CODEDEPLOY_DEPLOYMENT_GROUP }}
+          NEW_TD_ARN: ${{ steps.task-def.outputs.task_definition_arn }}
+        run: |
+          APPSPEC=$(python3 -c "
+          import json, os
+          spec = {
+              'version': 0.0,
+              'Resources': [{
+                  'TargetService': {
+                      'Type': 'AWS::ECS::Service',
+                      'Properties': {
+                          'TaskDefinition': os.environ['NEW_TD_ARN'],
+                          'LoadBalancerInfo': {'ContainerName': 'app', 'ContainerPort': 8000}
+                      }
+                  }
+              }]
+          }
+          print(json.dumps(spec))
+          ")
+          REVISION=$(python3 -c "
+          import json, sys
+          print(json.dumps({
+              'revisionType': 'AppSpecContent',
+              'appSpecContent': {'content': sys.argv[1]}
+          }))
+          " "${APPSPEC}")
+          DEPLOYMENT_ID=$(aws deploy create-deployment \
+            --application-name "${CODEDEPLOY_APP}" \
+            --deployment-group-name "${CODEDEPLOY_GROUP}" \
+            --revision "${REVISION}" \
+            --query 'deploymentId' \
+            --output text)
+          echo "deployment_id=${DEPLOYMENT_ID}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Canary Started::CodeDeploy deployment ${DEPLOYMENT_ID} initiated (10% canary)."
+
+      - name: Wait for Green tasks to receive 10% canary traffic
+        env:
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+        run: |
+          for i in $(seq 1 40); do
+            STATUS=$(aws deploy get-deployment --deployment-id "${DEPLOYMENT_ID}" --query 'deploymentInfo.status' --output text)
+            if [ "${STATUS}" = "Failed" ] || [ "${STATUS}" = "Stopped" ]; then
+              echo "Deployment entered ${STATUS} before canary bake window." >&2
+              exit 1
+            fi
+            READY=$(aws deploy get-deployment --deployment-id "${DEPLOYMENT_ID}" --query 'deploymentInfo.blueGreenDeploymentConfiguration' --output text)
+            if [ "${STATUS}" = "InProgress" ] && [ "${i}" -ge 6 ]; then
+              break
+            fi
+            sleep 10
+          done
+
+      - name: Warm up Aurora Serverless v2 (/readyz) & run 5-minute synthetic SLO probe
+        id: probe
+        env:
+          ALB_URL: ${{ vars.APP_ALB_URL }}
+        run: |
+          python3 scripts/canary_probe.py \
+            --base-url "${ALB_URL}" \
+            --warmup-timeout 90 \
+            --duration "${{ inputs.canary_duration_seconds }}" \
+            --max-error-rate "${{ inputs.max_error_rate }}" \
+            --max-p99-ms "${{ inputs.max_p99_ms }}"
+
+      - name: Automatic rollback on SLO breach
+        if: failure() && steps.deploy.outputs.deployment_id != ''
+        env:
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+        run: |
+          echo "::error title=Canary Rollback::SLO breach detected — stopping ${DEPLOYMENT_ID} with auto-rollback."
+          aws deploy stop-deployment \
+            --deployment-id "${DEPLOYMENT_ID}" \
+            --auto-rollback-enabled || true
+
+      - name: Promote canary to 100% traffic
+        if: success()
+        env:
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+        run: |
+          aws deploy wait deployment-successful --deployment-id "${DEPLOYMENT_ID}"
+          echo "::notice title=Canary Promoted::Deployment ${DEPLOYMENT_ID} promoted cleanly to 100% traffic."
