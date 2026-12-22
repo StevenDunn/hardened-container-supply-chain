@@ -1,0 +1,6 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v0.1.2
+_src_path: gh:StevenDunn/agent-harness
+aws_region: us-east-1
+include_terraform: true
+project_name: hardened-container-supply-chain

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "run_shell_command",
+        "command": "python3 -c \"import os,sys; cmd=os.environ.get('TOOL_INPUT',''); bad=['terraform apply -auto-approve','terraform destroy -auto-approve','rm -rf /','aws iam create-access-key','aws organizations close-account']; sys.exit(2 if any(b in cmd for b in bad) else 0)\""
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "command": "python3 scripts/verify.py"
+      }
+    ]
+  }
+}

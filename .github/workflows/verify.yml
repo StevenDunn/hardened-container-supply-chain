@@ -1,0 +1,51 @@
+name: Deterministic Verification Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Detect optional toolchains
+        id: detect
+        run: |
+          if [ -d "infra" ]; then echo "has_infra=true" >> "$GITHUB_OUTPUT"; else echo "has_infra=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -d "tests" ]; then echo "has_tests=true" >> "$GITHUB_OUTPUT"; else echo "has_tests=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f ".tflint.hcl" ]; then echo "has_tflint=true" >> "$GITHUB_OUTPUT"; else echo "has_tflint=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Set up Terraform
+        if: steps.detect.outputs.has_infra == 'true'
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "~1.10"
+          terraform_wrapper: false
+
+      - name: Set up TFLint
+        if: steps.detect.outputs.has_infra == 'true' && steps.detect.outputs.has_tflint == 'true'
+        uses: terraform-linters/setup-tflint@v6
+
+      - name: Install Checkov
+        if: steps.detect.outputs.has_infra == 'true'
+        run: python3 -m pip install --quiet checkov
+
+      - name: Install Pytest
+        if: steps.detect.outputs.has_tests == 'true'
+        run: python3 -m pip install --quiet pytest
+
+      - name: Run fail-closed verification gate
+        run: python3 scripts/verify.py

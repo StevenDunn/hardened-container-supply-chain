@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform apply -auto-approve*)",
+      "Bash(terraform destroy -auto-approve*)",
+      "Bash(aws iam create-access-key*)",
+      "Bash(aws organizations close-account*)",
+      "Bash(rm -rf /*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -c \"import json,sys; data=json.load(sys.stdin); cmd=data.get('tool_input',{}).get('command',''); bad=['terraform apply -auto-approve','terraform destroy -auto-approve','rm -rf /','aws iam create-access-key','aws organizations close-account']; sys.exit(2 if any(b in cmd for b in bad) else 0)\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 scripts/verify.py"
+          }
+        ]
+      }
+    ]
+  }
+}
